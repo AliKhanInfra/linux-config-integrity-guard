@@ -66,3 +66,42 @@ def authenticate_baseline(
         raise AuthenticationError(
             "Baseline authentication failed"
         ) from error
+
+
+def authenticate_current_baseline(
+    raw,
+    signature,
+    policy,
+    expected_host_id,
+    expected_target_path,
+    trusted_revision,
+    trusted_digest,
+    trusted_uid=0,
+):
+    """Authenticate the exact independently authorized baseline."""
+
+    from .revision import (
+        RevisionError,
+        enforce_revision,
+        enforce_payload_digest,
+    )
+
+    data = authenticate_baseline(
+        raw=raw,
+        signature=signature,
+        policy=policy,
+        expected_host_id=expected_host_id,
+        expected_target_path=expected_target_path,
+        trusted_uid=trusted_uid,
+    )
+
+    try:
+        enforce_revision(data["revision"], trusted_revision)
+        enforce_payload_digest(raw, trusted_digest)
+
+    except RevisionError as error:
+        raise AuthenticationError(
+            "Baseline freshness or authorization check failed"
+        ) from error
+
+    return data

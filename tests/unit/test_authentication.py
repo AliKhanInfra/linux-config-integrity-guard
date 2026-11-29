@@ -173,5 +173,70 @@ class AuthenticationTests(unittest.TestCase):
             self.authenticate()
 
 
+    def authenticate_current(self, **overrides):
+        import hashlib
+        from integrity_guard.authentication import (
+            authenticate_current_baseline,
+        )
+
+        arguments = {
+            "raw": self.raw,
+            "signature": self.signature,
+            "policy": self.policy,
+            "expected_host_id": self.host_id,
+            "expected_target_path": self.target,
+            "trusted_revision": 1,
+            "trusted_digest": hashlib.sha256(self.raw).hexdigest(),
+            "trusted_uid": os.geteuid(),
+        }
+
+        arguments.update(overrides)
+        return authenticate_current_baseline(**arguments)
+
+    def test_current_baseline_accepted(self):
+        self.assertEqual(
+            self.authenticate_current(),
+            self.data,
+        )
+
+    def test_valid_signed_rollback_rejected(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate_current(trusted_revision=2)
+
+    def test_invalid_trusted_revision_rejected(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate_current(trusted_revision=True)
+
+    def test_unauthorized_digest_rejected(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate_current(trusted_digest="0" * 64)
+
+    def test_missing_trusted_digest_rejected(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate_current(trusted_digest=None)
+
+    def test_current_baseline_revoked_key(self):
+        policy = TrustPolicy(
+            self.authorized, [self.key_id]
+        )
+
+        with self.assertRaises(AuthenticationError):
+            self.authenticate_current(policy=policy)
+
+    def test_current_baseline_invalid_signature(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate_current(signature=b"0" * 64)
+
+    def test_current_baseline_wrong_host(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate_current(expected_host_id="c" * 32)
+
+    def test_current_baseline_wrong_target(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate_current(
+                expected_target_path="/etc/unauthorized.conf"
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
