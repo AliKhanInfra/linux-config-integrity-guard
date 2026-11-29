@@ -4,7 +4,7 @@ import os
 import stat
 
 from .filesystem import (
-    FILE_FLAGS,
+    open_pinned_regular_file,
     FilesystemSecurityError,
     open_protected_directory,
 )
@@ -30,11 +30,9 @@ def load_trust_state(directory, filename):
 
     try:
         with open_protected_directory(directory) as directory_fd:
-            fd = os.open(
-                filename, FILE_FLAGS, dir_fd=directory_fd
-            )
-
-            try:
+            with open_pinned_regular_file(
+                directory_fd, filename
+            ) as fd:
                 before = os.fstat(fd)
 
                 if not stat.S_ISREG(before.st_mode):
@@ -80,9 +78,6 @@ def load_trust_state(directory, filename):
                     raise TrustStateError("Incomplete trust-state read")
 
                 return deserialize_trust_state(bytes(payload))
-
-            finally:
-                os.close(fd)
 
     except (OSError, FilesystemSecurityError) as error:
         raise TrustStateError("Protected trust-state loading failed") from error

@@ -172,5 +172,16 @@ class TrustStateStorageTests(unittest.TestCase):
                 self.load()
 
 
+    def test_fifo_rejected(self):
+        fifo = self.directory / "pipe.json"
+        os.mkfifo(fifo)
+
+        with self.assertRaisesRegex(
+            TrustStateError,
+            "Protected trust-state loading failed",
+        ):
+            self.load(filename=fifo.name)
+
+
 if __name__ == "__main__":
     unittest.main()
