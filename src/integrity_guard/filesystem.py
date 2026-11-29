@@ -116,3 +116,55 @@ def open_state_directory(path):
 
     finally:
         os.close(directory_fd)
+
+
+def validate_protected_directory(fd, trusted_uid=0):
+    """Validate ownership and permissions of a directory."""
+
+    metadata = os.fstat(fd)
+
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise FilesystemSecurityError("Expected directory")
+
+    if metadata.st_uid != trusted_uid:
+        raise FilesystemSecurityError("Untrusted directory ownership")
+
+    if metadata.st_mode & 0o022:
+        raise FilesystemSecurityError("Insecure directory permissions")
+
+
+@contextmanager
+def open_protected_directory(path):
+    """Traverse an absolute root-owned protected directory path."""
+
+    path = os.fspath(path)
+
+    if not isinstance(path, str) or not path.startswith("/"):
+        raise FilesystemSecurityError("Expected absolute directory path")
+
+    components = path[1:].split("/")
+
+    if any(part in ("", ".", "..") for part in components):
+        raise FilesystemSecurityError("Noncanonical directory path")
+
+    directory_fd = os.open("/", DIRECTORY_FLAGS)
+
+    try:
+        validate_protected_directory(directory_fd)
+
+        for component in components:
+            next_fd = os.open(
+                component,
+                DIRECTORY_FLAGS,
+                dir_fd=directory_fd,
+            )
+
+            os.close(directory_fd)
+            directory_fd = next_fd
+
+            validate_protected_directory(directory_fd)
+
+        yield directory_fd
+
+    finally:
+        os.close(directory_fd)
