@@ -68,3 +68,51 @@ def open_regular_file(path):
                 os.close(file_fd)
         finally:
             os.close(directory_fd)
+
+
+@contextmanager
+def open_state_directory(path):
+    """Open an existing private state directory securely."""
+    path = os.fspath(path)
+
+    if not isinstance(path, str) or not path:
+        raise FilesystemSecurityError("Invalid directory path")
+
+    components = path.split("/")
+
+    if ".." in components:
+        raise FilesystemSecurityError("Parent traversal prohibited")
+
+    components = [
+        part for part in components if part not in ("", ".")
+    ]
+
+    directory_fd = os.open(
+        "/" if path.startswith("/") else ".",
+        DIRECTORY_FLAGS,
+    )
+
+    try:
+        for component in components:
+            next_fd = os.open(
+                component, DIRECTORY_FLAGS, dir_fd=directory_fd
+            )
+            os.close(directory_fd)
+            directory_fd = next_fd
+
+        metadata = os.fstat(directory_fd)
+
+        if metadata.st_uid != os.geteuid():
+            raise FilesystemSecurityError(
+                "State directory ownership mismatch"
+            )
+
+        if stat.S_IMODE(metadata.st_mode) != 0o700:
+            raise FilesystemSecurityError(
+                "State directory must have mode 0700"
+            )
+
+        yield directory_fd
+
+    finally:
+        os.close(directory_fd)
