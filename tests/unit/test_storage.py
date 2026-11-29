@@ -95,7 +95,9 @@ class StorageTests(unittest.TestCase):
     def test_symbolic_link_rejection(self):
         self.target.symlink_to(self.state / "missing")
 
-        with self.assertRaises(OSError):
+        with self.assertRaisesRegex(
+            StorageError, "Unsafe baseline access"
+        ):
             self.read()
 
     def test_hard_link_rejection(self):

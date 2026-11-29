@@ -89,7 +89,12 @@ def write_baseline(state_dir, baseline_id, data):
 
 
 def read_baseline(state_dir, baseline_id):
-    """Read and validate a stored baseline securely."""
+    """Read and validate a stored baseline securely.
+
+    Filesystem security violations raise StorageError.
+    Ordinary OS errors propagate unchanged.
+    Invalid baseline content raises BaselineValidationError.
+    """
 
     import stat
 
@@ -97,58 +102,60 @@ def read_baseline(state_dir, baseline_id):
         MAX_BASELINE_BYTES,
         deserialize_baseline,
     )
-    from .filesystem import FILE_FLAGS
+    from .filesystem import (
+        FilesystemSecurityError,
+        open_pinned_regular_file,
+    )
     from .fingerprint import metadata_signature
 
     filename = baseline_filename(baseline_id)
 
-    with open_state_directory(state_dir) as directory_fd:
-        fd = os.open(
-            filename, FILE_FLAGS, dir_fd=directory_fd
-        )
+    try:
+        with open_state_directory(state_dir) as directory_fd:
+            with open_pinned_regular_file(
+                directory_fd, filename
+            ) as fd:
+                before = os.fstat(fd)
 
-        try:
-            before = os.fstat(fd)
+                if not stat.S_ISREG(before.st_mode):
+                    raise StorageError("Not a regular baseline file")
 
-            if not stat.S_ISREG(before.st_mode):
-                raise StorageError("Not a regular baseline file")
+                if before.st_uid != os.geteuid():
+                    raise StorageError("Baseline ownership mismatch")
 
-            if before.st_uid != os.geteuid():
-                raise StorageError("Baseline ownership mismatch")
+                if stat.S_IMODE(before.st_mode) != 0o600:
+                    raise StorageError("Baseline must have mode 0600")
 
-            if stat.S_IMODE(before.st_mode) != 0o600:
-                raise StorageError("Baseline must have mode 0600")
+                if before.st_nlink != 1:
+                    raise StorageError("Unexpected baseline link count")
 
-            if before.st_nlink != 1:
-                raise StorageError("Unexpected baseline link count")
+                if not 0 < before.st_size <= MAX_BASELINE_BYTES:
+                    raise StorageError("Invalid baseline file size")
 
-            if not 0 < before.st_size <= MAX_BASELINE_BYTES:
-                raise StorageError("Invalid baseline file size")
+                payload = bytearray()
 
-            payload = bytearray()
+                while len(payload) <= MAX_BASELINE_BYTES:
+                    chunk = os.read(
+                        fd, MAX_BASELINE_BYTES + 1 - len(payload)
+                    )
 
-            while len(payload) <= MAX_BASELINE_BYTES:
-                chunk = os.read(
-                    fd, MAX_BASELINE_BYTES + 1 - len(payload)
-                )
+                    if not chunk:
+                        break
 
-                if not chunk:
-                    break
+                    payload.extend(chunk)
 
-                payload.extend(chunk)
+                if len(payload) > MAX_BASELINE_BYTES:
+                    raise StorageError("Baseline exceeds size limit")
 
-            if len(payload) > MAX_BASELINE_BYTES:
-                raise StorageError("Baseline exceeds size limit")
+                after = os.fstat(fd)
 
-            after = os.fstat(fd)
+                if metadata_signature(before) != metadata_signature(after):
+                    raise StorageError("Baseline changed during read")
 
-            if metadata_signature(before) != metadata_signature(after):
-                raise StorageError("Baseline changed during read")
+                if len(payload) != after.st_size:
+                    raise StorageError("Incomplete baseline read")
 
-            if len(payload) != after.st_size:
-                raise StorageError("Incomplete baseline read")
+                return deserialize_baseline(bytes(payload))
 
-            return deserialize_baseline(bytes(payload))
-
-        finally:
-            os.close(fd)
+    except FilesystemSecurityError as error:
+        raise StorageError("Unsafe baseline access") from error
