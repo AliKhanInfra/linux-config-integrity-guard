@@ -53,3 +53,29 @@ class TrustPolicy:
             key_id,
             trusted_uid=trusted_uid,
         )
+
+
+class ProtectedTrustPolicy(TrustPolicy):
+    """Enforce root-owned protected public-key resolution."""
+
+    def resolve(self, key_id, trusted_uid=0):
+        if type(trusted_uid) is not int or trusted_uid != 0:
+            raise TrustStoreError("Protected policy requires root ownership")
+
+        if type(key_id) is not str or not re.fullmatch(
+            r"[0-9a-f]{64}", key_id
+        ):
+            raise TrustStoreError("Invalid requested key identity")
+
+        if key_id in self._revoked:
+            raise TrustStoreError("Signing key revoked")
+
+        if key_id not in self._authorized:
+            raise TrustStoreError("Signing key not authorized")
+
+        return load_trusted_key(
+            self._authorized[key_id],
+            key_id,
+            trusted_uid=0,
+            protected=True,
+        )

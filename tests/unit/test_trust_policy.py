@@ -131,3 +131,58 @@ class TrustPolicyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProtectedTrustPolicyTests(unittest.TestCase):
+
+    def setUp(self):
+        from integrity_guard.trust_policy import ProtectedTrustPolicy
+
+        self.key_id = "a" * 64
+        self.path = "/etc/integrity-guard/keys/" + self.key_id + ".der"
+        self.policy = ProtectedTrustPolicy({
+            self.key_id: self.path,
+        })
+
+    def test_protected_resolution(self):
+        from unittest.mock import patch
+
+        with patch(
+            "integrity_guard.trust_policy.load_trusted_key",
+            return_value=b"public-key",
+        ) as loader:
+            self.assertEqual(
+                self.policy.resolve(self.key_id),
+                b"public-key",
+            )
+            loader.assert_called_once_with(
+                self.path,
+                self.key_id,
+                trusted_uid=0,
+                protected=True,
+            )
+
+    def test_nonroot_ownership_rejected(self):
+        for uid in (1000, -1, False, None):
+            with self.subTest(uid=uid):
+                with self.assertRaises(TrustStoreError):
+                    self.policy.resolve(self.key_id, trusted_uid=uid)
+
+    def test_unauthorized_key_rejected(self):
+        with self.assertRaises(TrustStoreError):
+            self.policy.resolve("b" * 64)
+
+    def test_invalid_key_identity(self):
+        with self.assertRaises(TrustStoreError):
+            self.policy.resolve("../invalid")
+
+    def test_revocation_precedence(self):
+        from integrity_guard.trust_policy import ProtectedTrustPolicy
+
+        policy = ProtectedTrustPolicy(
+            {self.key_id: self.path},
+            revoked_keys=[self.key_id],
+        )
+
+        with self.assertRaisesRegex(TrustStoreError, "revoked"):
+            policy.resolve(self.key_id)
