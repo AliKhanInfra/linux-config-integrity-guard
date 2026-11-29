@@ -422,3 +422,108 @@ class ProtectedAuthenticationTests(unittest.TestCase):
             AuthenticationError, "freshness or authorization"
         ):
             self.authenticate(raw=raw, signature=signature)
+
+    def test_protected_state_loading_failure(self):
+        from unittest.mock import patch
+        from integrity_guard.trust_state import TrustStateError
+        from integrity_guard.authentication import (
+            authenticate_protected_baseline,
+        )
+
+        fixture = self.fixture
+
+        for reason in (
+            "Missing authorization record",
+            "Malformed authorization record",
+            "Insecure file permissions",
+            "Untrusted file ownership",
+            "Trust state changed during read",
+            "Protected trust-state loading failed",
+        ):
+            with self.subTest(reason=reason):
+                with patch(
+                    "integrity_guard.trust_state_storage.load_trust_state",
+                    side_effect=TrustStateError(reason),
+                ), patch(
+                    "integrity_guard.trust_policy.load_trusted_key",
+                ) as key_loader:
+                    with self.assertRaisesRegex(
+                        AuthenticationError,
+                        "Protected baseline authentication failed",
+                    ):
+                        authenticate_protected_baseline(
+                            raw=fixture.raw,
+                            signature=fixture.signature,
+                            trust_directory="/etc/integrity-guard/trust",
+                            trust_filename="authorization.json",
+                            key_directory="/etc/integrity-guard/keys",
+                            expected_host_id=fixture.host_id,
+                            expected_target_path=fixture.target,
+                        )
+
+                    key_loader.assert_not_called()
+
+    def test_mandatory_protected_key_resolution(self):
+        from unittest.mock import patch
+        from integrity_guard.authentication import (
+            authenticate_protected_baseline,
+        )
+
+        fixture = self.fixture
+
+        with patch(
+            "integrity_guard.trust_state_storage.load_trust_state",
+            return_value=self.state,
+        ), patch(
+            "integrity_guard.trust_policy.load_trusted_key",
+            return_value=(fixture.root / "public.der").read_bytes(),
+        ) as key_loader:
+            result = authenticate_protected_baseline(
+                raw=fixture.raw,
+                signature=fixture.signature,
+                trust_directory="/etc/integrity-guard/trust",
+                trust_filename="authorization.json",
+                key_directory="/etc/integrity-guard/keys",
+                expected_host_id=fixture.host_id,
+                expected_target_path=fixture.target,
+            )
+
+        self.assertEqual(result, fixture.data)
+
+        key_loader.assert_called_once_with(
+            "/etc/integrity-guard/keys/" + fixture.key_id + ".der",
+            fixture.key_id,
+            trusted_uid=0,
+            protected=True,
+        )
+
+    def test_protected_key_loading_failure(self):
+        from unittest.mock import patch
+        from integrity_guard.trust_store import TrustStoreError
+        from integrity_guard.authentication import (
+            authenticate_protected_baseline,
+        )
+
+        fixture = self.fixture
+
+        with patch(
+            "integrity_guard.trust_state_storage.load_trust_state",
+            return_value=self.state,
+        ), patch(
+            "integrity_guard.trust_policy.load_trusted_key",
+            side_effect=TrustStoreError("Protected key unavailable"),
+        ), patch(
+            "integrity_guard.authentication.verify_signature",
+        ) as verifier:
+            with self.assertRaises(AuthenticationError):
+                authenticate_protected_baseline(
+                    raw=fixture.raw,
+                    signature=fixture.signature,
+                    trust_directory="/etc/integrity-guard/trust",
+                    trust_filename="authorization.json",
+                    key_directory="/etc/integrity-guard/keys",
+                    expected_host_id=fixture.host_id,
+                    expected_target_path=fixture.target,
+                )
+
+            verifier.assert_not_called()
