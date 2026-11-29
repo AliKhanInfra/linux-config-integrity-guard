@@ -32,3 +32,26 @@ def enforce_revision(submitted_revision, trusted_revision):
         raise RevisionError("Baseline revision not authorized")
 
     return submitted
+
+
+def enforce_payload_digest(raw, trusted_digest):
+    """Require the independently authorized payload digest."""
+
+    import hashlib
+    import hmac
+    import re
+
+    if type(raw) is not bytes or not raw:
+        raise RevisionError("Invalid baseline payload")
+
+    if type(trusted_digest) is not str or not re.fullmatch(
+        r"[0-9a-f]{64}", trusted_digest
+    ):
+        raise RevisionError("Invalid trusted payload digest")
+
+    actual_digest = hashlib.sha256(raw).hexdigest()
+
+    if not hmac.compare_digest(actual_digest, trusted_digest):
+        raise RevisionError("Unauthorized baseline payload")
+
+    return actual_digest
