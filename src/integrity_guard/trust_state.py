@@ -96,3 +96,72 @@ def validate_trust_state(data):
     validate_key_ids(data["revoked_keys"])
 
     return data
+
+
+MAX_TRUST_STATE_BYTES = 65536
+
+
+def serialize_trust_state(data):
+    """Produce deterministic authorization-state bytes."""
+
+    import json
+
+    validate_trust_state(data)
+
+    try:
+        payload = json.dumps(
+            data,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        ).encode("utf-8")
+
+    except (ValueError, TypeError, RecursionError) as error:
+        raise TrustStateError(
+            "Trust-state serialization failed"
+        ) from error
+
+    if len(payload) > MAX_TRUST_STATE_BYTES:
+        raise TrustStateError("Trust-state payload too large")
+
+    return payload
+
+
+def deserialize_trust_state(raw):
+    """Parse bounded canonical authorization-state bytes."""
+
+    import json
+
+    from .baseline import (
+        reject_duplicate_keys,
+        reject_constant,
+        BaselineValidationError,
+    )
+
+    if type(raw) is not bytes:
+        raise TrustStateError("Expected trust-state bytes")
+
+    if not 0 < len(raw) <= MAX_TRUST_STATE_BYTES:
+        raise TrustStateError("Invalid trust-state payload size")
+
+    try:
+        data = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=reject_duplicate_keys,
+            parse_constant=reject_constant,
+        )
+
+    except (
+        ValueError,
+        RecursionError,
+        BaselineValidationError,
+    ) as error:
+        raise TrustStateError(
+            "Malformed trust-state payload"
+        ) from error
+
+    if serialize_trust_state(data) != raw:
+        raise TrustStateError("Noncanonical trust-state encoding")
+
+    return data
