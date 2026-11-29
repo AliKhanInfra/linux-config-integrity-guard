@@ -71,3 +71,68 @@ def validate_authenticated_baseline(data):
     validate_baseline(data["baseline"])
 
     return data
+
+
+MAX_AUTHENTICATED_BYTES = 32768
+
+
+def serialize_authenticated_baseline(data):
+    """Produce deterministic bytes for digital signing."""
+
+    import json
+
+    validate_authenticated_baseline(data)
+
+    try:
+        path_bytes = data["target_path"].encode("utf-8")
+
+        if len(path_bytes) > 4095:
+            raise BaselineValidationError("Target path exceeds byte limit")
+
+        payload = json.dumps(
+            data,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        ).encode("utf-8")
+
+    except (ValueError, TypeError, RecursionError) as error:
+        raise BaselineValidationError(
+            "Authenticated serialization failed"
+        ) from error
+
+    if len(payload) > MAX_AUTHENTICATED_BYTES:
+        raise BaselineValidationError("Authenticated payload too large")
+
+    return payload
+
+
+def deserialize_authenticated_baseline(raw):
+    """Parse and validate canonical authenticated payload bytes."""
+
+    import json
+
+    from .baseline import reject_duplicate_keys, reject_constant
+
+    if type(raw) is not bytes:
+        raise BaselineValidationError("Expected payload bytes")
+
+    if not 0 < len(raw) <= MAX_AUTHENTICATED_BYTES:
+        raise BaselineValidationError("Invalid payload size")
+
+    try:
+        data = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=reject_duplicate_keys,
+            parse_constant=reject_constant,
+        )
+    except (ValueError, RecursionError) as error:
+        raise BaselineValidationError(
+            "Malformed authenticated payload"
+        ) from error
+
+    if serialize_authenticated_baseline(data) != raw:
+        raise BaselineValidationError("Noncanonical payload encoding")
+
+    return data
