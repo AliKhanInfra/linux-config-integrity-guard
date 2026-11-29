@@ -168,3 +168,50 @@ def open_protected_directory(path):
 
     finally:
         os.close(directory_fd)
+
+
+@contextmanager
+def open_protected_regular_file(path):
+    """Open a regular file beneath root-owned protected directories."""
+
+    path = os.fspath(path)
+
+    if type(path) is not str or not path.startswith("/"):
+        raise FilesystemSecurityError("Expected absolute file path")
+
+    components = path[1:].split("/")
+
+    if any(part in ("", ".", "..") for part in components):
+        raise FilesystemSecurityError("Noncanonical file path")
+
+    directory, filename = os.path.split(path)
+
+    with open_protected_directory(directory) as directory_fd:
+        metadata = os.stat(
+            filename,
+            dir_fd=directory_fd,
+            follow_symlinks=False,
+        )
+
+        if not stat.S_ISREG(metadata.st_mode):
+            raise FilesystemSecurityError("Expected regular file")
+
+        fd = os.open(
+            filename, FILE_FLAGS, dir_fd=directory_fd
+        )
+
+        try:
+            opened = os.fstat(fd)
+
+            if not stat.S_ISREG(opened.st_mode):
+                raise FilesystemSecurityError("Expected regular file")
+
+            if (metadata.st_dev, metadata.st_ino) != (
+                opened.st_dev, opened.st_ino
+            ):
+                raise FilesystemSecurityError("File identity changed")
+
+            yield fd
+
+        finally:
+            os.close(fd)
