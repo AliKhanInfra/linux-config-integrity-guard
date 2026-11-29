@@ -1,5 +1,7 @@
 # Linux Configuration Integrity Guard
 
+[![Integrity Guard CI](https://github.com/AliKhanInfra/linux-config-integrity-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/AliKhanInfra/linux-config-integrity-guard/actions/workflows/ci.yml)
+
 A lightweight Bash-based utility for Linux configuration integrity
 verification, permission auditing, and configuration drift detection.
 
@@ -91,7 +93,7 @@ malicious filesystem changes.
 
 Initial release candidate with 26 passing local regression tests.
 Bash syntax validation and ShellCheck completed successfully.
-Remote GitHub Actions validation is pending.
+All 26 regression tests also passed on a GitHub-hosted Linux runner.
 Recovery currently requires manual restoration from a trusted backup.
 
 ## Roadmap
