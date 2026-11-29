@@ -185,3 +185,29 @@ class ProtectedTrustStoreTests(unittest.TestCase):
             opener.assert_called_once_with(
                 "/etc/integrity-guard/keys/public.der"
             )
+
+    def test_protected_fifo_rejected(self):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def fixture_directory(directory):
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                yield fd
+            finally:
+                os.close(fd)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "public.der"
+            os.mkfifo(path)
+
+            with patch(
+                "integrity_guard.filesystem.open_protected_directory",
+                side_effect=fixture_directory,
+            ):
+                with self.assertRaises(TrustStoreError):
+                    load_trusted_key(
+                        path,
+                        "a" * 64,
+                        protected=True,
+                    )

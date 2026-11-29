@@ -187,34 +187,10 @@ def open_protected_regular_file(path):
     directory, filename = os.path.split(path)
 
     with open_protected_directory(directory) as directory_fd:
-        metadata = os.stat(
-            filename,
-            dir_fd=directory_fd,
-            follow_symlinks=False,
-        )
-
-        if not stat.S_ISREG(metadata.st_mode):
-            raise FilesystemSecurityError("Expected regular file")
-
-        fd = os.open(
-            filename, FILE_FLAGS, dir_fd=directory_fd
-        )
-
-        try:
-            opened = os.fstat(fd)
-
-            if not stat.S_ISREG(opened.st_mode):
-                raise FilesystemSecurityError("Expected regular file")
-
-            if (metadata.st_dev, metadata.st_ino) != (
-                opened.st_dev, opened.st_ino
-            ):
-                raise FilesystemSecurityError("File identity changed")
-
+        with open_pinned_regular_file(
+            directory_fd, filename
+        ) as fd:
             yield fd
-
-        finally:
-            os.close(fd)
 
 
 @contextmanager
