@@ -63,3 +63,67 @@ def create_baseline(fingerprint):
         "version": SCHEMA_VERSION,
         "fingerprint": dict(fingerprint),
     })
+
+
+MAX_BASELINE_BYTES = 4096
+
+
+def reject_duplicate_keys(pairs):
+    result = {}
+
+    for key, value in pairs:
+        if key in result:
+            raise BaselineValidationError("Duplicate JSON key")
+        result[key] = value
+
+    return result
+
+
+def reject_constant(value):
+    raise BaselineValidationError("Invalid JSON constant")
+
+
+def serialize_baseline(data):
+    import json
+
+    validate_baseline(data)
+
+    try:
+        encoded = json.dumps(
+            data,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+    except (ValueError, TypeError, RecursionError) as error:
+        raise BaselineValidationError(
+            "Baseline serialization failed"
+        ) from error
+
+    if len(encoded) > MAX_BASELINE_BYTES:
+        raise BaselineValidationError("Baseline exceeds size limit")
+
+    return encoded
+
+
+def deserialize_baseline(raw):
+    import json
+
+    if type(raw) is not bytes:
+        raise BaselineValidationError("Expected baseline bytes")
+
+    if not raw or len(raw) > MAX_BASELINE_BYTES:
+        raise BaselineValidationError("Invalid baseline size")
+
+    try:
+        data = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=reject_duplicate_keys,
+            parse_constant=reject_constant,
+        )
+    except (ValueError, RecursionError) as error:
+        raise BaselineValidationError(
+            "Malformed baseline JSON"
+        ) from error
+
+    return validate_baseline(data)
