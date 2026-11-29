@@ -2,7 +2,7 @@ name: Integrity Guard CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/enterprise-hardening]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -39,3 +39,15 @@ jobs:
       - name: Execute regression tests
         run: |
           ./tests/test-integrity-guard.sh
+
+      - name: Verify Python runtime
+        run: python3 --version
+
+      - name: Validate Python syntax
+        run: python3 -m compileall -q src tests/unit
+
+      - name: Execute Python regression tests
+        env:
+          PYTHONPATH: src
+        run: |
+          timeout 60s python3 -m unittest discover -s tests/unit -v
