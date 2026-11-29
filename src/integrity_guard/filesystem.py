@@ -215,3 +215,53 @@ def open_protected_regular_file(path):
 
         finally:
             os.close(fd)
+
+
+@contextmanager
+def open_pinned_regular_file(directory_fd, filename):
+    """Open a pinned regular file without accessing special files."""
+
+    if (
+        type(filename) is not str
+        or not filename
+        or filename in (".", "..")
+        or "/" in filename
+        or "\x00" in filename
+    ):
+        raise FilesystemSecurityError("Invalid file name")
+
+    path_fd = os.open(
+        filename,
+        os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC,
+        dir_fd=directory_fd,
+    )
+
+    try:
+        metadata = os.fstat(path_fd)
+
+        if not stat.S_ISREG(metadata.st_mode):
+            raise FilesystemSecurityError("Expected regular file")
+
+        read_fd = os.open(
+            f"/proc/self/fd/{path_fd}",
+            os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK,
+        )
+
+        try:
+            opened = os.fstat(read_fd)
+
+            if not stat.S_ISREG(opened.st_mode):
+                raise FilesystemSecurityError("Expected regular file")
+
+            if (metadata.st_dev, metadata.st_ino) != (
+                opened.st_dev, opened.st_ino
+            ):
+                raise FilesystemSecurityError("File identity changed")
+
+            yield read_fd
+
+        finally:
+            os.close(read_fd)
+
+    finally:
+        os.close(path_fd)
