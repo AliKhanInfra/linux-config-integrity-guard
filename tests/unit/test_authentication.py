@@ -238,5 +238,85 @@ class AuthenticationTests(unittest.TestCase):
             )
 
 
+    def sign_alternative(self, data):
+        payload = self.root / "alternative.bin"
+        signature = self.root / "alternative.sig"
+        private = self.root / "private.pem"
+
+        payload.write_bytes(signing_payload(data))
+
+        subprocess.run(
+            ["/usr/bin/openssl", "pkeyutl",
+             "-sign", "-rawin", "-inkey", str(private),
+             "-in", str(payload), "-out", str(signature)],
+            check=True,
+            capture_output=True,
+            timeout=10,
+        )
+
+        return (
+            serialize_authenticated_baseline(data),
+            signature.read_bytes(),
+        )
+
+    def test_signed_same_revision_substitution(self):
+        modified = copy.deepcopy(self.data)
+        modified["baseline"]["fingerprint"]["mode"] = "777"
+
+        raw, signature = self.sign_alternative(modified)
+
+        self.assertEqual(
+            self.authenticate(raw=raw, signature=signature),
+            modified,
+        )
+
+        with self.assertRaisesRegex(
+            AuthenticationError, "freshness or authorization"
+        ):
+            self.authenticate_current(
+                raw=raw, signature=signature
+            )
+
+    def test_signed_unauthorized_future_revision(self):
+        import hashlib
+
+        modified = copy.deepcopy(self.data)
+        modified["revision"] = 2
+
+        raw, signature = self.sign_alternative(modified)
+
+        self.assertEqual(
+            self.authenticate(raw=raw, signature=signature),
+            modified,
+        )
+
+        with self.assertRaisesRegex(
+            AuthenticationError, "freshness or authorization"
+        ):
+            self.authenticate_current(
+                raw=raw,
+                signature=signature,
+                trusted_digest=hashlib.sha256(raw).hexdigest(),
+            )
+
+    def test_independently_authorized_revision_upgrade(self):
+        import hashlib
+
+        modified = copy.deepcopy(self.data)
+        modified["revision"] = 2
+
+        raw, signature = self.sign_alternative(modified)
+
+        self.assertEqual(
+            self.authenticate_current(
+                raw=raw,
+                signature=signature,
+                trusted_revision=2,
+                trusted_digest=hashlib.sha256(raw).hexdigest(),
+            ),
+            modified,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
