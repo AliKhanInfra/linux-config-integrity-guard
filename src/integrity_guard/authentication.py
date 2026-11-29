@@ -105,3 +105,62 @@ def authenticate_current_baseline(
         ) from error
 
     return data
+
+
+def authenticate_protected_baseline(
+    raw,
+    signature,
+    trust_directory,
+    trust_filename,
+    key_directory,
+    expected_host_id,
+    expected_target_path,
+):
+    """Authenticate against protected independent authorization state."""
+
+    import os
+
+    from .trust_state import TrustStateError
+    from .trust_state_storage import load_trust_state
+    from .trust_policy import ProtectedTrustPolicy
+
+    try:
+        state = load_trust_state(
+            trust_directory,
+            trust_filename,
+        )
+
+        if state["host_id"] != expected_host_id:
+            raise AuthenticationError("Trust-state host mismatch")
+
+        if state["target_path"] != expected_target_path:
+            raise AuthenticationError("Trust-state target mismatch")
+
+        if type(key_directory) is not str or not key_directory.startswith("/"):
+            raise AuthenticationError("Invalid protected key directory")
+
+        authorized = {
+            key_id: os.path.join(key_directory, key_id + ".der")
+            for key_id in state["authorized_keys"]
+        }
+
+        policy = ProtectedTrustPolicy(
+            authorized,
+            revoked_keys=state["revoked_keys"],
+        )
+
+        return authenticate_current_baseline(
+            raw=raw,
+            signature=signature,
+            policy=policy,
+            expected_host_id=expected_host_id,
+            expected_target_path=expected_target_path,
+            trusted_revision=state["revision"],
+            trusted_digest=state["payload_digest"],
+            trusted_uid=0,
+        )
+
+    except (TrustStateError, TrustStoreError) as error:
+        raise AuthenticationError(
+            "Protected baseline authentication failed"
+        ) from error

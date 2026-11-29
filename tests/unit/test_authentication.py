@@ -320,3 +320,105 @@ class AuthenticationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProtectedAuthenticationTests(unittest.TestCase):
+
+    def setUp(self):
+        import hashlib
+
+        fixture = AuthenticationTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.fixture = fixture
+
+        self.state = {
+            "version": 1,
+            "host_id": fixture.host_id,
+            "target_path": fixture.target,
+            "revision": 1,
+            "payload_digest": hashlib.sha256(fixture.raw).hexdigest(),
+            "authorized_keys": [fixture.key_id],
+            "revoked_keys": [],
+        }
+
+    def authenticate(self, **overrides):
+        from unittest.mock import patch
+        from integrity_guard.authentication import (
+            authenticate_protected_baseline,
+        )
+
+        fixture = self.fixture
+
+        arguments = {
+            "raw": fixture.raw,
+            "signature": fixture.signature,
+            "trust_directory": "/etc/integrity-guard/trust",
+            "trust_filename": "authorization.json",
+            "key_directory": "/etc/integrity-guard/keys",
+            "expected_host_id": fixture.host_id,
+            "expected_target_path": fixture.target,
+        }
+
+        arguments.update(overrides)
+
+        with patch(
+            "integrity_guard.trust_state_storage.load_trust_state",
+            return_value=self.state,
+        ), patch(
+            "integrity_guard.trust_policy.load_trusted_key",
+            return_value=(fixture.root / "public.der").read_bytes(),
+        ):
+            return authenticate_protected_baseline(**arguments)
+
+    def test_valid_protected_authentication(self):
+        self.assertEqual(self.authenticate(), self.fixture.data)
+
+    def test_trust_state_host_mismatch(self):
+        self.state["host_id"] = "c" * 32
+        with self.assertRaises(AuthenticationError):
+            self.authenticate()
+
+    def test_trust_state_target_mismatch(self):
+        self.state["target_path"] = "/etc/other.conf"
+        with self.assertRaises(AuthenticationError):
+            self.authenticate()
+
+    def test_unauthorized_key(self):
+        self.state["authorized_keys"] = []
+        with self.assertRaises(AuthenticationError):
+            self.authenticate()
+
+    def test_revoked_key(self):
+        self.state["revoked_keys"] = [self.fixture.key_id]
+        with self.assertRaises(AuthenticationError):
+            self.authenticate()
+
+    def test_rollback_rejected(self):
+        self.state["revision"] = 2
+        with self.assertRaises(AuthenticationError):
+            self.authenticate()
+
+    def test_unauthorized_digest(self):
+        self.state["payload_digest"] = "0" * 64
+        with self.assertRaises(AuthenticationError):
+            self.authenticate()
+
+    def test_invalid_signature(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate(signature=b"0" * 64)
+
+    def test_invalid_key_directory(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate(key_directory="relative/keys")
+
+    def test_signed_unauthorized_substitution(self):
+        modified = copy.deepcopy(self.fixture.data)
+        modified["baseline"]["fingerprint"]["mode"] = "777"
+
+        raw, signature = self.fixture.sign_alternative(modified)
+
+        with self.assertRaisesRegex(
+            AuthenticationError, "freshness or authorization"
+        ):
+            self.authenticate(raw=raw, signature=signature)
