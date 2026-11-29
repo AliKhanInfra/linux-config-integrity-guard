@@ -1,0 +1,70 @@
+"""Secure filesystem access primitives for Linux."""
+
+import os
+import stat
+from contextlib import contextmanager
+
+
+class FilesystemSecurityError(Exception):
+    """Raised when filesystem security requirements are violated."""
+
+
+DIRECTORY_FLAGS = (
+    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+)
+
+FILE_FLAGS = (
+    os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+)
+
+
+@contextmanager
+def open_regular_file(path):
+    """Open a regular file without following symbolic links."""
+    path = os.fspath(path)
+
+    if not isinstance(path, str) or not path:
+        raise FilesystemSecurityError("Invalid file path")
+
+    components = path.split("/")
+
+    if ".." in components:
+        raise FilesystemSecurityError("Parent traversal prohibited")
+
+    if components[-1] in ("", "."):
+        raise FilesystemSecurityError("Invalid file name")
+
+    components = [part for part in components if part not in ("", ".")]
+
+    directory_fd = os.open(
+        "/" if path.startswith("/") else ".",
+        DIRECTORY_FLAGS,
+    )
+
+    file_fd = None
+
+    try:
+        for component in components[:-1]:
+            next_fd = os.open(
+                component, DIRECTORY_FLAGS, dir_fd=directory_fd
+            )
+            os.close(directory_fd)
+            directory_fd = next_fd
+
+        file_fd = os.open(
+            components[-1], FILE_FLAGS, dir_fd=directory_fd
+        )
+
+        metadata = os.fstat(file_fd)
+
+        if not stat.S_ISREG(metadata.st_mode):
+            raise FilesystemSecurityError("Not a regular file")
+
+        yield file_fd
+
+    finally:
+        try:
+            if file_fd is not None:
+                os.close(file_fd)
+        finally:
+            os.close(directory_fd)
