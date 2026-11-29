@@ -31,7 +31,7 @@ class FilesystemTests(unittest.TestCase):
         link = self.root / "linked.conf"
         link.symlink_to(self.target)
 
-        with self.assertRaises(OSError):
+        with self.assertRaises(FilesystemSecurityError):
             with open_regular_file(link):
                 pass
 

@@ -13,14 +13,13 @@ DIRECTORY_FLAGS = (
     os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 )
 
-FILE_FLAGS = (
-    os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
-)
-
-
 @contextmanager
 def open_regular_file(path):
-    """Open a regular file without following symbolic links."""
+    """Open a regular file without following symbolic links.
+
+    Final symbolic links and nonregular files raise FilesystemSecurityError.
+    Ordinary OS errors propagate unchanged.
+    """
     path = os.fspath(path)
 
     if not isinstance(path, str) or not path:
@@ -41,8 +40,6 @@ def open_regular_file(path):
         DIRECTORY_FLAGS,
     )
 
-    file_fd = None
-
     try:
         for component in components[:-1]:
             next_fd = os.open(
@@ -51,23 +48,13 @@ def open_regular_file(path):
             os.close(directory_fd)
             directory_fd = next_fd
 
-        file_fd = os.open(
-            components[-1], FILE_FLAGS, dir_fd=directory_fd
-        )
-
-        metadata = os.fstat(file_fd)
-
-        if not stat.S_ISREG(metadata.st_mode):
-            raise FilesystemSecurityError("Not a regular file")
-
-        yield file_fd
+        with open_pinned_regular_file(
+            directory_fd, components[-1]
+        ) as file_fd:
+            yield file_fd
 
     finally:
-        try:
-            if file_fd is not None:
-                os.close(file_fd)
-        finally:
-            os.close(directory_fd)
+        os.close(directory_fd)
 
 
 @contextmanager
