@@ -136,3 +136,14 @@ def deserialize_authenticated_baseline(raw):
         raise BaselineValidationError("Noncanonical payload encoding")
 
     return data
+
+
+SIGNING_CONTEXT = (
+    b"linux-config-integrity-guard:authenticated-baseline:v1\x00"
+)
+
+
+def signing_payload(data):
+    """Construct domain-separated bytes for signing and verification."""
+
+    return SIGNING_CONTEXT + serialize_authenticated_baseline(data)
