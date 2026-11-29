@@ -1,0 +1,8 @@
+*.bak
+*.log
+*.tmp
+.env
+.env.*
+state/
+backups/
+__pycache__/

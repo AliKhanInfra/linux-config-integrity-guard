@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+umask 077
+
+usage() {
+    echo "Usage: integrity-guard {snapshot|verify|inspect} FILE"
+    exit 2
+}
+
+[[ $# -eq 2 ]] || usage
+
+action="$1"
+target="$2"
+
+if [[ ! -f "$target" || -L "$target" || ! -r "$target" ]]; then
+    echo "ERROR: Expected a readable regular file, not a symlink." >&2
+    exit 2
+fi
+
+target=$(realpath -e -- "$target")
+state_dir="${INTEGRITY_STATE_DIR:-$HOME/.local/state/integrity-guard}"
+
+file_id=$(printf '%s' "$target" | sha256sum)
+file_id="${file_id%% *}"
+
+baseline="$state_dir/$file_id.baseline"
+
+fingerprint() {
+    local checksum permissions uid gid
+    checksum=$(sha256sum < "$target") || return 2
+    permissions=$(stat -c '%a' -- "$target") || return 2
+    uid=$(stat -c '%u' -- "$target") || return 2
+    gid=$(stat -c '%g' -- "$target") || return 2
+
+    printf 'SHA256=%s\n' "${checksum%% *}"
+    printf 'MODE=%s\n' "$permissions"
+    printf 'UID=%s\n' "$uid"
+    printf 'GID=%s\n' "$gid"
+}
+
+validate_state_dir() {
+    if [[ ! -d "$state_dir" || -L "$state_dir" ]]; then
+        echo "ERROR: Invalid state directory." >&2
+        exit 2
+    fi
+
+    if [[ $(stat -c '%u' -- "$state_dir") != "$EUID" ]]; then
+        echo "ERROR: State directory ownership mismatch." >&2
+        exit 2
+    fi
+
+    if [[ $(stat -c '%a' -- "$state_dir") != "700" ]]; then
+        echo "ERROR: State directory must have mode 700." >&2
+        exit 2
+    fi
+}
+
+case "$action" in
+    snapshot)
+        mkdir -p -- "$state_dir"
+        validate_state_dir
+
+        if [[ -e "$baseline" || -L "$baseline" ]]; then
+            echo "ERROR: Baseline already exists." >&2
+            exit 2
+        fi
+
+        temp_baseline=$(mktemp -- "$state_dir/.baseline.XXXXXXXX")
+        trap 'rm -f -- "$temp_baseline"' EXIT
+
+        fingerprint > "$temp_baseline"
+
+        if ! ln -T -- "$temp_baseline" "$baseline"; then
+            echo "ERROR: Unable to publish baseline." >&2
+            exit 2
+        fi
+
+        rm -- "$temp_baseline"
+        trap - EXIT
+
+        echo "BASELINE CREATED: $target"
+        ;;
+
+    verify)
+        validate_state_dir
+        if [[ ! -f "$baseline" || -L "$baseline" ]]; then
+            echo "ERROR: No valid baseline found." >&2
+            exit 2
+        fi
+
+        if [[ $(stat -c '%u' -- "$baseline") != "$EUID" ]]; then
+            echo "ERROR: Baseline ownership mismatch." >&2
+            exit 2
+        fi
+
+        if [[ $(stat -c '%a' -- "$baseline") != "600" ]]; then
+            echo "ERROR: Baseline must have mode 600." >&2
+            exit 2
+        fi
+
+        current=$(fingerprint)
+        trusted=$(cat -- "$baseline")
+
+        if [[ "$current" == "$trusted" ]]; then
+            echo "PASS: Configuration integrity verified."
+        else
+            echo "ALERT: Configuration drift detected." >&2
+            printf 'Expected:\n%s\n' "$trusted"
+            printf 'Current:\n%s\n' "$current"
+            exit 1
+        fi
+        ;;
+
+    inspect)
+        stat -- "$target"
+        fingerprint
+        ;;
+
+    *)
+        usage
+        ;;
+esac
