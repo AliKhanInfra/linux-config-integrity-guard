@@ -7,6 +7,7 @@ import stat
 
 from .filesystem import (
     open_regular_file,
+    open_protected_regular_file,
     FilesystemSecurityError,
 )
 from .fingerprint import metadata_signature
@@ -20,7 +21,7 @@ class TrustStoreError(Exception):
     """Raised when public-key trust requirements are violated."""
 
 
-def load_trusted_key(path, expected_key_id, trusted_uid=0):
+def load_trusted_key(path, expected_key_id, trusted_uid=0, *, protected=False):
     """Load a public key from an independently trusted location."""
 
     if type(expected_key_id) is not str or not re.fullmatch(
@@ -29,7 +30,8 @@ def load_trusted_key(path, expected_key_id, trusted_uid=0):
         raise TrustStoreError("Invalid expected key identity")
 
     try:
-        with open_regular_file(path) as fd:
+        opener = open_protected_regular_file if protected else open_regular_file
+        with opener(path) as fd:
             before = os.fstat(fd)
 
             if before.st_uid != trusted_uid:

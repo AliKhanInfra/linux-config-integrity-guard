@@ -155,3 +155,33 @@ class TrustStoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProtectedTrustStoreTests(unittest.TestCase):
+
+    def test_insecure_parent_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "public.der"
+
+            with self.assertRaises(TrustStoreError):
+                load_trusted_key(
+                    path,
+                    "a" * 64,
+                    protected=True,
+                )
+
+    def test_protected_loader_selected(self):
+        with patch(
+            "integrity_guard.trust_store.open_protected_regular_file",
+            side_effect=OSError("Simulated access failure"),
+        ) as opener:
+            with self.assertRaises(TrustStoreError):
+                load_trusted_key(
+                    "/etc/integrity-guard/keys/public.der",
+                    "a" * 64,
+                    protected=True,
+                )
+
+            opener.assert_called_once_with(
+                "/etc/integrity-guard/keys/public.der"
+            )
