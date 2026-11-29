@@ -1,0 +1,177 @@
+import copy
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from integrity_guard.authentication import (
+    authenticate_baseline,
+    AuthenticationError,
+)
+from integrity_guard.authenticated_baseline import (
+    serialize_authenticated_baseline,
+    signing_payload,
+)
+from integrity_guard.signature import public_key_id
+from integrity_guard.trust_policy import TrustPolicy
+
+
+class AuthenticationTests(unittest.TestCase):
+
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.root = Path(workspace.name)
+
+        private = self.root / "private.pem"
+        public = self.root / "public.der"
+
+        subprocess.run(
+            ["/usr/bin/openssl", "genpkey",
+             "-algorithm", "ED25519", "-out", str(private)],
+            check=True,
+            capture_output=True,
+        )
+
+        private.chmod(0o600)
+
+        subprocess.run(
+            ["/usr/bin/openssl", "pkey",
+             "-in", str(private), "-pubout",
+             "-outform", "DER", "-out", str(public)],
+            check=True,
+            capture_output=True,
+        )
+
+        public.chmod(0o600)
+
+        self.key_id = public_key_id(public.read_bytes())
+        self.host_id = "a" * 32
+        self.target = "/etc/example/app.conf"
+        self.authorized = {self.key_id: str(public)}
+        self.policy = TrustPolicy(self.authorized)
+
+        self.data = {
+            "version": 1,
+            "host_id": self.host_id,
+            "target_path": self.target,
+            "revision": 1,
+            "key_id": self.key_id,
+            "baseline": {
+                "version": 1,
+                "fingerprint": {
+                    "sha256": "b" * 64,
+                    "mode": "640",
+                    "uid": 1000,
+                    "gid": 1000,
+                    "size": 128,
+                },
+            },
+        }
+
+        payload = self.root / "payload.bin"
+        signature = self.root / "signature.bin"
+
+        payload.write_bytes(signing_payload(self.data))
+
+        subprocess.run(
+            ["/usr/bin/openssl", "pkeyutl",
+             "-sign", "-rawin", "-inkey", str(private),
+             "-in", str(payload), "-out", str(signature)],
+            check=True,
+            capture_output=True,
+        )
+
+        self.signature = signature.read_bytes()
+        self.raw = serialize_authenticated_baseline(self.data)
+
+    def authenticate(self, **overrides):
+        arguments = {
+            "raw": self.raw,
+            "signature": self.signature,
+            "policy": self.policy,
+            "expected_host_id": self.host_id,
+            "expected_target_path": self.target,
+            "trusted_uid": os.geteuid(),
+        }
+
+        arguments.update(overrides)
+        return authenticate_baseline(**arguments)
+
+    def test_valid_authentication(self):
+        self.assertEqual(self.authenticate(), self.data)
+
+    def test_wrong_host(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate(expected_host_id="c" * 32)
+
+    def test_wrong_target(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate(expected_target_path="/etc/other.conf")
+
+    def test_revoked_key(self):
+        policy = TrustPolicy(
+            self.authorized, [self.key_id]
+        )
+
+        with self.assertRaises(AuthenticationError):
+            self.authenticate(policy=policy)
+
+    def test_unknown_key(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate(policy=TrustPolicy({}))
+
+    def test_tampered_fingerprint(self):
+        modified = copy.deepcopy(self.data)
+        modified["baseline"]["fingerprint"]["mode"] = "777"
+
+        with self.assertRaises(AuthenticationError):
+            self.authenticate(
+                raw=serialize_authenticated_baseline(modified)
+            )
+
+    def test_tampered_revision(self):
+        modified = copy.deepcopy(self.data)
+        modified["revision"] = 2
+
+        with self.assertRaises(AuthenticationError):
+            self.authenticate(
+                raw=serialize_authenticated_baseline(modified)
+            )
+
+    def test_corrupted_signature(self):
+        modified = bytearray(self.signature)
+        modified[0] ^= 1
+
+        with self.assertRaises(AuthenticationError):
+            self.authenticate(signature=bytes(modified))
+
+    def test_noncanonical_payload(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate(raw=self.raw + b"\n")
+
+    def test_malformed_payload(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate(raw=b"{invalid}")
+
+    def test_invalid_policy(self):
+        with self.assertRaises(AuthenticationError):
+            self.authenticate(policy=None)
+
+    def test_insecure_public_key(self):
+        public = self.root / "public.der"
+        public.chmod(0o666)
+
+        with self.assertRaises(AuthenticationError):
+            self.authenticate()
+
+    def test_missing_public_key(self):
+        (self.root / "public.der").unlink()
+
+        with self.assertRaises(AuthenticationError):
+            self.authenticate()
+
+
+if __name__ == "__main__":
+    unittest.main()
